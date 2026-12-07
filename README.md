@@ -5,7 +5,26 @@ Everything that can run in the browser does — your files never leave your devi
 tools that need native software (compression, encryption, OCR) run on *your* server, in a
 temporary folder that is deleted the moment the response is sent.
 
-![tools](https://img.shields.io/badge/tools-18-2f5bea) ![tracking](https://img.shields.io/badge/tracking-none-12805c)
+[![Docker image](https://github.com/ashbruh/folio-pdf/actions/workflows/docker.yml/badge.svg)](https://github.com/ashbruh/folio-pdf/actions/workflows/docker.yml)
+[![GHCR](https://img.shields.io/badge/ghcr.io-ashbruh%2Ffolio--pdf-2f5bea?logo=docker&logoColor=white)](https://github.com/ashbruh/folio-pdf/pkgs/container/folio-pdf)
+![amd64 | arm64](https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-555)
+![tracking](https://img.shields.io/badge/tracking-none-12805c)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+```bash
+docker run -d --name folio-pdf -p 8080:8080 --read-only --tmpfs /tmp:size=2g ghcr.io/ashbruh/folio-pdf:latest
+```
+
+Then open <http://localhost:8080>. For a VPS behind Pangolin, see [Deploy with Docker](#deploy-with-docker).
+
+![Redline: side-by-side compare](docs/redline-side-by-side.png)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/edit-replace-text.png" alt="Replacing existing text in the editor"><br><sub><b>Edit</b>: replace existing text in place</sub></td>
+<td width="50%"><img src="docs/redline-inline.png" alt="Inline redline view"><br><sub><b>Redline</b>: classic inline view</sub></td>
+</tr>
+</table>
 
 ## Features
 
