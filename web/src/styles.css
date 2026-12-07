@@ -331,3 +331,4 @@ input[type=number] { width: 90px; }
   .app-wide .nav-foot { padding: 10px 8px; justify-content: center; }
   .app-wide .privacy-pill { font-size: 0; gap: 0; padding: 5px; }
 }
+.ed-follow { pointer-events: none; }

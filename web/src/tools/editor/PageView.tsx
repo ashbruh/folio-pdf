@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "../../lib/pdfjs";
 import { getTextBoxes, type TextBox } from "../../lib/pdfjs";
-import { LINE_HEIGHT } from "../../lib/fonts";
+import { LINE_HEIGHT, cssFamily } from "../../lib/fonts";
 import { arrowHead, inkPath, isRectLike, type Annot, type TextAnnot, type ToolKind } from "./types";
 
 export interface PageViewProps {
@@ -21,7 +21,7 @@ export interface PageViewProps {
   onDoubleClickAnnot: (id: string) => void;
   onTextInput: (id: string, text: string) => void;
   onTextDone: (id: string) => void;
-  onEditExisting: (page: number, box: TextBox) => void;
+  onEditExisting: (page: number, box: TextBox, pageBoxes: TextBox[]) => void;
 }
 
 function PageViewInner(p: PageViewProps) {
@@ -136,11 +136,12 @@ function PageViewInner(p: PageViewProps) {
               key={i}
               className="ed-textbox"
               title="Click to replace this text"
+              aria-label={b.str}
               style={{ left: b.x * p.zoom, top: b.y * p.zoom, width: b.w * p.zoom, height: b.h * p.zoom }}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                p.onEditExisting(p.index, b);
+                p.onEditExisting(p.index, b, boxes);
               }}
             />
           ))}
@@ -191,6 +192,13 @@ function AnnotSvg({ a, selected, zoom }: { a: Annot; selected: boolean; zoom: nu
       return (
         <g data-id={a.id} className={sel}>
           <rect x={a.x} y={a.y} width={a.w} height={a.h} fill="#fff" stroke={selected ? "none" : "#c9d1e3"} strokeDasharray={`${3 / zoom}`} strokeWidth={0.6 / zoom} />
+          {outline}
+        </g>
+      );
+    case "erase":
+      return (
+        <g data-id={a.group ? undefined : a.id} className={sel}>
+          <rect x={a.x} y={a.y} width={a.w} height={a.h} fill="#fff" />
           {outline}
         </g>
       );
@@ -258,6 +266,8 @@ function TextView(props: { a: TextAnnot; zoom: number; selected: boolean; editin
     lineHeight: LINE_HEIGHT,
     color: a.color,
     fontWeight: a.bold ? 700 : 400,
+    fontStyle: a.italic ? "italic" : "normal",
+    fontFamily: cssFamily(a.font),
   };
   useLayoutEffect(() => {
     if (props.editing && ref.current) {
@@ -293,7 +303,7 @@ function TextView(props: { a: TextAnnot; zoom: number; selected: boolean; editin
     );
   }
   return (
-    <div data-id={a.id} className={`ed-text ${props.selected ? "selected" : ""}`} style={style}>
+    <div data-id={a.group ? undefined : a.id} className={`ed-text ${props.selected ? "selected" : ""} ${a.group ? "ed-follow" : ""}`} style={style}>
       {a.text || " "}
     </div>
   );

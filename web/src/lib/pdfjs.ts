@@ -59,6 +59,8 @@ export interface TextBox {
   w: number;
   h: number;
   fontSize: number;
+  /** baseline y (display space) */
+  baseline: number;
   /** Did pdf.js mark an end-of-line after this item */
   eol: boolean;
 }
@@ -88,7 +90,7 @@ export async function getTextBoxes(page: pdfjs.PDFPageProxy): Promise<TextBox[]>
       x = tx[4] - fontHeight;
       y = tx[5] - item.width;
     }
-    out.push({ str: item.str, x, y, w: Math.abs(w), h: Math.abs(h) || fontHeight, fontSize: fontHeight, eol: !!item.hasEOL });
+    out.push({ str: item.str, x, y, w: Math.abs(w), h: Math.abs(h) || fontHeight, fontSize: fontHeight, baseline: tx[5], eol: !!item.hasEOL });
   }
   return out;
 }

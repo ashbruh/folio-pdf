@@ -11,7 +11,7 @@ temporary folder that is deleted the moment the response is sent.
 
 | | Tool | Where it runs |
 |---|---|---|
-| ✏️ | **Edit & sign** — add text (Unicode), highlights, underline/strike, shapes, arrows, freehand, check/cross/date stamps, images, signatures (draw / type / upload), **edit existing text**, white-out, undo/redo, works on rotated pages | Browser |
+| ✏️ | **Edit & sign** — **replace existing text** (original glyphs are deleted from the file, new text uses a matching font family, weight, size and colour, and the rest of the line reflows), add text (Unicode), highlights, underline/strike, shapes, arrows, freehand, check/cross/date stamps, images, signatures (draw / type / upload), white-out (also deletes text underneath), undo/redo, works on rotated pages | Browser |
 | ⬛ | **True redaction** — draw boxes or *Find & redact* (text, regex, emails, phone numbers, SSNs, card numbers, IBANs). Redacted pages are flattened and the original content is purged from the file | Browser |
 | 🔴 | **Redline / Compare** — word-level diff of two PDFs; side-by-side view with highlights, classic inline redline, pixel-level visual diff, change list with navigation (N/P keys), ignore case / punctuation / headers & footers. **Export** a redline report PDF, a side-by-side marked-up PDF, or a CSV change list | Browser |
 | 📝 | Fill forms (AcroForm), optional flattening | Browser |
@@ -124,8 +124,11 @@ docker build -t folio-pdf .               # full image
 
 ## Limitations
 
-* *Edit existing text* covers the original text with white and places new text on top; the old
-  text stays in the file (use **Redact** to remove it). Fonts are approximated with DejaVu Sans.
+* *Replace text* rewrites the page's content stream. Replacement text is set in the closest
+  standard PDF font (Helvetica/Arial, Times, Courier, or DejaVu Sans for non-Latin text), not the
+  original embedded font. The rest of the line shifts to fit, but text does not wrap onto the next
+  line. Text inside scanned images or embedded graphics (form XObjects) cannot be deleted; it is
+  covered with white instead and the app tells you so.
 * Redacted pages are rasterised (that is what guarantees removal); run OCR afterwards if you need
   them searchable.
 * XFA (LiveCycle) forms cannot be filled; AcroForm fields can.

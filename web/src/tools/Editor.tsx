@@ -3,11 +3,37 @@ import { FileChip, FileDrop, Modal, StatusBar, Thumb, ToolHeader, useStatus } fr
 import { usePdf } from "../lib/usePdf";
 import { getTextBoxes, type TextBox } from "../lib/pdfjs";
 import { download, outName, uid } from "../lib/util";
-import { BASELINE } from "../lib/fonts";
+import { baselineFor, measureText } from "../lib/fonts";
+import { styleAt } from "../lib/contentText";
+import { loadPdfLib } from "../lib/util";
+import type { PDFDocument } from "pdf-lib";
 import { PageView } from "./editor/PageView";
 import { SignatureModal } from "./editor/SignatureModal";
 import { exportEdited } from "./editor/save";
-import { DEFAULT_STYLE, isRectLike, type Annot, type Style, type ToolKind } from "./editor/types";
+import { DEFAULT_STYLE, isRectLike, type Annot, type ReflowItem, type Style, type TextAnnot, type ToolKind } from "./editor/types";
+
+/**
+ * When replaced text becomes wider or narrower, shift the rest of the original line with it:
+ * the following words are deleted from the file too and redrawn at their new position.
+ */
+function reflowAll(list: Annot[]): Annot[] {
+  const leaders = list.filter((a): a is TextAnnot => a.kind === "text" && !!a.reflow);
+  if (!leaders.length) return list;
+  let out = list.filter((a) => !("group" in a && a.group));
+  for (const l of leaders) {
+    if (!out.some((a) => a.id === l.id) || !l.reflow!.items.length) continue;
+    const delta = measureText(l.text, l.font, l.bold, !!l.italic, l.size) - l.reflow!.origW;
+    if (Math.abs(delta) < 0.5) continue;
+    const gen: Annot[] = [];
+    l.reflow!.items.forEach((it, k) => {
+      gen.push({ id: `${l.id}-e${k}`, page: l.page, kind: "erase", ...it.region, group: l.id });
+      gen.push({ id: `${l.id}-t${k}`, page: l.page, kind: "text", x: it.x + delta, y: it.baseline - it.size * baselineFor(it.font), text: it.str, size: it.size, color: it.color, bold: it.bold, italic: it.italic, font: it.font, group: l.id });
+    });
+    const idx = out.findIndex((a) => a.id === l.id);
+    out = [...out.slice(0, idx + 1), ...gen, ...out.slice(idx + 1)];
+  }
+  return out;
+}
 
 const TOOLBAR: { id: ToolKind; label: string; key?: string; icon: string }[] = [
   { id: "select", label: "Select / move (V)", key: "v", icon: "M5 3l14 8-6 2-2 6z" },
@@ -24,7 +50,7 @@ const TOOLBAR: { id: ToolKind; label: string; key?: string; icon: string }[] = [
   { id: "check", label: "Check mark", icon: "M5 12l4 4 10-10" },
   { id: "cross", label: "Cross mark", icon: "M6 6l12 12M18 6L6 18" },
   { id: "date", label: "Date stamp", icon: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" },
-  { id: "whiteout", label: "White-out (cover only)", icon: "M4 6h16v12H4z" },
+  { id: "whiteout", label: "White-out (cover & delete text)", icon: "M4 6h16v12H4z" },
   { id: "redact", label: "Redact (permanently remove)", key: "x", icon: "M4 6h16v12H4zM4 6l16 12M20 6L4 18" },
 ];
 
@@ -64,6 +90,11 @@ export default function Editor() {
   const scroller = useRef<HTMLDivElement>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const { status, run, busy } = useStatus();
+  const libDoc = useRef<Promise<PDFDocument> | null>(null);
+  useEffect(() => {
+    libDoc.current = null;
+  }, [pdf]);
+  const getLib = () => (libDoc.current ??= loadPdfLib(pdf!.bytes));
 
   useEffect(() => {
     if (!pdf) return;
@@ -99,7 +130,7 @@ export default function Editor() {
   const commit = useCallback(
     (next: Annot[]) => {
       snapshot();
-      setAnnots(next);
+      setAnnots(reflowAll(next));
     },
     [snapshot],
   );
@@ -123,7 +154,7 @@ export default function Editor() {
   }, []);
   const remove = useCallback(
     (id: string) => {
-      commit(annotsRef.current.filter((a) => a.id !== id));
+      commit(annotsRef.current.filter((a) => a.id !== id && !("group" in a && a.group === id)));
       setSelected(null);
       setEditing(null);
     },
@@ -327,27 +358,53 @@ export default function Editor() {
       setEditing(id);
     }
   }, []);
-  const onTextInput = useCallback((id: string, text: string) => update(id, { text } as Partial<Annot>), [update]);
+  const onTextInput = useCallback((id: string, text: string) => setAnnots((list) => reflowAll(list.map((a) => (a.id === id ? ({ ...a, text } as Annot) : a)))), []);
   const onTextDone = useCallback((id: string) => {
     setEditing((cur) => (cur === id ? null : cur));
     const a = annotsRef.current.find((v) => v.id === id);
     if (a?.kind === "text" && !a.text.trim()) setAnnots((l) => l.filter((v) => v.id !== id));
   }, []);
   const onEditExisting = useCallback(
-    (page: number, b: TextBox) => {
-      const size = Math.max(4, Math.round(b.fontSize * 10) / 10);
-      const baseline = b.y + b.fontSize * 0.8;
+    async (page: number, b: TextBox, pageBoxes: TextBox[]) => {
+      const baseline = b.baseline;
+      // The region whose original glyphs will be deleted from the file on download.
+      const regionOf = (o: TextBox) => ({ x: o.x - 0.5, y: o.baseline - o.fontSize * 0.95, w: o.w + 1, h: o.fontSize * 1.22 });
+      const region = regionOf(b);
+      let st: Awaited<ReturnType<typeof styleAt>> = null;
+      const items: ReflowItem[] = [];
+      try {
+        const lib = await getLib();
+        st = styleAt(lib, page, region);
+        // the rest of the line (stops at a wide gap, e.g. the next table column)
+        const rest = pageBoxes
+          .filter((o) => o !== b && Math.abs(o.baseline - baseline) < b.fontSize * 0.3 && o.x >= b.x + b.w - 1)
+          .sort((p, q) => p.x - q.x);
+        let right = b.x + b.w;
+        for (const o of rest) {
+          if (o.x - right > Math.max(b.fontSize, o.fontSize) * 2.5) break;
+          const r = regionOf(o);
+          const os = styleAt(lib, page, r);
+          const size = Math.round((os?.size ?? o.fontSize) * 10) / 10;
+          items.push({ str: o.str, x: o.x, baseline: o.baseline, region: r, size, color: os?.color ?? "#000000", bold: !!os?.bold, italic: !!os?.italic, font: os?.family ?? "helvetica" });
+          right = o.x + o.w;
+        }
+      } catch (e) {
+        console.warn("Could not read text style", e);
+      }
+      const size = Math.max(4, Math.round((st?.size ?? b.fontSize) * 10) / 10);
+      const font = st?.family ?? "helvetica";
       const wid = uid(), tid = uid();
       commit([
         ...annotsRef.current,
-        { id: wid, page, kind: "whiteout", x: b.x - 1, y: baseline - b.fontSize * 0.95, w: b.w + 2, h: b.fontSize * 1.22 },
-        { id: tid, page, kind: "text", x: b.x, y: baseline - size * BASELINE, text: b.str, size, color: "#000000", bold: false },
+        { id: wid, page, kind: "erase", ...region },
+        { id: tid, page, kind: "text", x: b.x, y: baseline - size * baselineFor(font), text: b.str, size, color: st?.color ?? "#000000", bold: !!st?.bold, italic: !!st?.italic, font, reflow: { origW: b.w, items } },
       ]);
       setTool("select");
       setSelected(tid);
       setEditing(tid);
     },
-    [commit],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [commit, pdf],
   );
 
   // ---------- style bar ----------
@@ -431,8 +488,12 @@ export default function Editor() {
     run("Building your PDF…", async () => {
       setSaveOpen(false);
       const out = await exportEdited(pdf!.bytes, pdf!.doc, annots, { redactDpi });
-      download(out, outName(pdf!.name, redactCount ? "redacted" : "edited"));
-      return "Downloaded. Your original file was not modified.";
+      download(out.bytes, outName(pdf!.name, redactCount ? "redacted" : "edited"));
+      let msg = "Downloaded. Your original file was not modified.";
+      if (out.replaced) msg += ` ${out.replaced} text replacement${out.replaced > 1 ? "s" : ""}: original text deleted from the file.`;
+      if (out.coveredOnly)
+        msg += ` ${out.coveredOnly} replacement${out.coveredOnly > 1 ? "s" : ""} had no deletable text underneath (scanned image or embedded graphic) and ${out.coveredOnly > 1 ? "were" : "was"} covered instead — use Redact if that text must be gone.`;
+      return msg;
     });
 
   if (!pdf) {
@@ -501,14 +562,36 @@ export default function Editor() {
 
       <div className="ed-propbar">
         {tool === "place" && <span className="hint">Click on a page to place the image. Esc to cancel.</span>}
-        {tool === "edittext" && <span className="hint">Click any text in the document to replace it. The original is covered with white and new text placed on top (it is not removed from the file — use Redact for that).</span>}
+        {tool === "edittext" && <span className="hint">Click any text to replace it. On download the original text is deleted from the file and your text is written in a matching font, size and colour.</span>}
         {tool === "redact" && <span className="hint danger">Drag over content to redact. On download, those pages are flattened so the hidden content is permanently removed.</span>}
-        {tool === "whiteout" && <span className="hint">White-out only covers content visually. Use Redact to remove sensitive information.</span>}
+        {tool === "whiteout" && <span className="hint">White-out covers the area and deletes any text underneath. Images and drawings under it are only covered — use Redact to remove everything.</span>}
         {showText && (
           <>
             <label>Colour <input type="color" value={selectedAnnot?.kind === "text" ? selectedAnnot.color : style.textColor} onChange={(e) => applyStyle({ textColor: e.target.value })} /></label>
             <label>Size <input type="number" min={4} max={200} value={selectedAnnot?.kind === "text" ? selectedAnnot.size : style.textSize} onChange={(e) => applyStyle({ textSize: Math.max(4, +e.target.value || 4) })} /></label>
             <label><input type="checkbox" checked={selectedAnnot?.kind === "text" ? selectedAnnot.bold : style.bold} onChange={(e) => applyStyle({ bold: e.target.checked })} /> Bold</label>
+            {selectedAnnot?.kind === "text" && (
+              <>
+                <label><input type="checkbox" checked={!!selectedAnnot.italic} onChange={(e) => commit(annotsRef.current.map((x) => (x.id === selectedAnnot.id ? ({ ...x, italic: e.target.checked } as Annot) : x)))} /> Italic</label>
+                <label>
+                  Font
+                  <select
+                    value={selectedAnnot.font ?? ""}
+                    onChange={(e) => {
+                      const font = (e.target.value || undefined) as "helvetica" | "times" | "courier" | undefined;
+                      // keep the baseline where it is when switching fonts
+                      const base = selectedAnnot.y + selectedAnnot.size * baselineFor(selectedAnnot.font);
+                      commit(annotsRef.current.map((x) => (x.id === selectedAnnot.id ? ({ ...x, font, y: base - selectedAnnot.size * baselineFor(font) } as Annot) : x)));
+                    }}
+                  >
+                    <option value="">Sans (Unicode)</option>
+                    <option value="helvetica">Helvetica / Arial</option>
+                    <option value="times">Times</option>
+                    <option value="courier">Courier</option>
+                  </select>
+                </label>
+              </>
+            )}
           </>
         )}
         {showStroke && (

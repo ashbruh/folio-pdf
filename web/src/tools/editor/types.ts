@@ -40,7 +40,10 @@ export interface HighlightAnnot extends RectBase {
   opacity: number;
 }
 export interface CoverAnnot extends RectBase {
-  kind: "whiteout" | "redact";
+  /** erase = invisible region whose underlying text is deleted (used by "edit existing text") */
+  kind: "whiteout" | "redact" | "erase";
+  /** id of the edited text this region was generated for (line reflow) */
+  group?: string;
 }
 export interface ImageAnnot extends RectBase {
   kind: "image";
@@ -55,6 +58,25 @@ export interface TextAnnot extends Base {
   size: number;
   color: string;
   bold: boolean;
+  italic?: boolean;
+  /** standard PDF font family; undefined = DejaVu Sans (full Unicode) */
+  font?: "helvetica" | "times" | "courier";
+  /** id of the edited text this box was generated for (line reflow) */
+  group?: string;
+  /** for replaced text: the rest of the original line, shifted when the new text is wider/narrower */
+  reflow?: { origW: number; items: ReflowItem[] };
+}
+
+export interface ReflowItem {
+  str: string;
+  x: number;
+  baseline: number;
+  region: { x: number; y: number; w: number; h: number };
+  size: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  font?: "helvetica" | "times" | "courier";
 }
 export interface LineAnnot extends Base {
   kind: "line" | "arrow";
@@ -98,7 +120,7 @@ export const DEFAULT_STYLE: Style = {
 };
 
 export function isRectLike(a: Annot): a is ShapeAnnot | HighlightAnnot | CoverAnnot | ImageAnnot {
-  return a.kind === "rect" || a.kind === "ellipse" || a.kind === "highlight" || a.kind === "whiteout" || a.kind === "redact" || a.kind === "image";
+  return a.kind === "rect" || a.kind === "ellipse" || a.kind === "highlight" || a.kind === "whiteout" || a.kind === "redact" || a.kind === "erase" || a.kind === "image";
 }
 
 export function inkPath(points: [number, number][]) {
