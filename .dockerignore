@@ -1,0 +1,7 @@
+**/node_modules
+web/dist
+web/public/pdfjs
+.git
+.github
+*.md
+docker-compose*.yml

@@ -1,0 +1,35 @@
+# Folio PDF – example deployment.
+# Pangolin: point a resource at http://folio-pdf:8080 (see README).
+services:
+  folio-pdf:
+    image: ghcr.io/ashbruh/folio-pdf:latest
+    container_name: folio-pdf
+    restart: unless-stopped
+    environment:
+      MAX_UPLOAD_MB: "200"          # largest file accepted by server-side tools
+      MAX_CONCURRENT_JOBS: "2"      # parallel compress/OCR jobs
+      JOB_TIMEOUT_SECONDS: "600"
+      ENABLE_SERVER_TOOLS: "true"   # "false" = 100% browser-only, no file ever reaches the server
+    # Uncomment to reach it directly on the VPS (not needed with Pangolin):
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g,mode=1777      # temp files live in RAM only and vanish on restart
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
+    networks:
+      - pangolin
+
+networks:
+  pangolin:
+    external: true                  # the network your Pangolin/Newt stack uses
